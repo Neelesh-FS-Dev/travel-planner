@@ -1,0 +1,26 @@
+{
+  "name": "travel-planner",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/contract",
+    "apps/api",
+    "apps/mobile"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:contract": "npm run build -w @travel/contract",
+    "typecheck": "npm run build:contract && npm run typecheck -w @travel/api && npm run typecheck -w @travel/mobile",
+    "test": "npm run build:contract && npm run test -w @travel/api && npm run test -w @travel/mobile",
+    "lint": "eslint apps/api/src apps/api/test apps/mobile/src apps/mobile/app packages/contract/src --max-warnings=0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^16.5.0",
+    "typescript-eslint": "^8.74.0"
+  }
+}

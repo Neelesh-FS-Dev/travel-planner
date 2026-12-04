@@ -1,0 +1,11 @@
+appId: com.example.travelplanner
+env:
+  MAGIC_TOKEN: ${MAGIC_TOKEN}
+---
+- openLink: travelplanner://auth/magic?token=${MAGIC_TOKEN}
+- tapOn: "Trip to Paris"
+- tapOn: "Discover"
+- assertVisible: "Search places"
+- tapOn: "City Museum, *"
+- tapOn: "Add to Day 1*"
+- assertVisible: "City Museum"

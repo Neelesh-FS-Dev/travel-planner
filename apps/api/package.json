@@ -1,0 +1,45 @@
+{
+  "name": "@travel/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint src test --max-warnings=0",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "worker": "tsx src/worker.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/pdfkit": "^0.17.7",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7",
+    "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "@fastify/cors": "^10.1.0",
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/auto-instrumentations-node": "^0.56.1",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.57.2",
+    "@opentelemetry/sdk-node": "^0.57.2",
+    "@sentry/node": "^10.78.0",
+    "bullmq": "^5.81.6",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "fractional-indexing": "^3.4.0",
+    "ioredis": "^5.11.1",
+    "jose": "^6.2.19",
+    "pdfkit": "^0.17.2",
+    "pino": "^9.14.0",
+    "postgres": "^3.4.10",
+    "prom-client": "^15.1.3"
+  }
+}

@@ -1,0 +1,1249 @@
+openapi: 3.1.0
+info:
+  title: Travel Planner API
+  version: 1.0.0
+  description: |
+    Versioned REST API under /v1. Errors use RFC 9457 problem+json.
+    Every mutating route accepts an `Idempotency-Key` header (UUID).
+    In production this file is generated from the Zod schemas in packages/contract;
+    CI fails if the generated output differs from this file.
+servers:
+  - url: https://api.example.com/v1
+    description: Production (placeholder host)
+  - url: http://localhost:8080/v1
+    description: Local docker compose
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Me
+  - name: Places
+  - name: Trips
+  - name: Items
+  - name: Sync
+  - name: Packing
+  - name: Sharing
+  - name: Weather
+  - name: Money
+  - name: Routes
+  - name: Offers
+  - name: Export
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      servers: [{ url: "https://api.example.com", description: Operational endpoints sit at the root }]
+      security: []
+      responses:
+        "200": { description: Process is alive, content: { application/json: { schema: { $ref: "#/components/schemas/Ok" } } } }
+
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: getReady
+      servers: [{ url: "https://api.example.com", description: Operational endpoints sit at the root }]
+      security: []
+      responses:
+        "200": { description: "Postgres and Redis reachable, migrations applied" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /auth/apple:
+    post:
+      tags: [Auth]
+      operationId: signInWithApple
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identityToken, nonce]
+              additionalProperties: false
+              properties:
+                identityToken: { type: string, maxLength: 4096 }
+                nonce: { type: string, minLength: 16, maxLength: 128 }
+                fullName: { type: string, maxLength: 120 }
+      responses:
+        "200": { $ref: "#/components/responses/Session" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+
+  /auth/google:
+    post:
+      tags: [Auth]
+      operationId: signInWithGoogle
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idToken]
+              additionalProperties: false
+              properties:
+                idToken: { type: string, maxLength: 4096 }
+      responses:
+        "200": { $ref: "#/components/responses/Session" }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /auth/magic-link:
+    post:
+      tags: [Auth]
+      operationId: requestMagicLink
+      security: []
+      description: Always returns 202, whether or not the email exists, to prevent account enumeration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        "202": { description: Accepted }
+        "429": { $ref: "#/components/responses/Problem" }
+
+  /auth/magic-link/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyMagicLink
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 32, maxLength: 128 }
+      responses:
+        "200": { $ref: "#/components/responses/Session" }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshSession
+      security: []
+      description: Rotates the refresh token. Presenting a used token revokes its whole family.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              additionalProperties: false
+              properties:
+                refreshToken: { type: string, minLength: 32, maxLength: 128 }
+      responses:
+        "200": { $ref: "#/components/responses/Session" }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              additionalProperties: false
+              properties:
+                refreshToken: { type: string, minLength: 32, maxLength: 128 }
+      responses:
+        "204": { description: Family revoked }
+
+  /me:
+    get:
+      tags: [Me]
+      operationId: getMe
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [Me]
+      operationId: updateMe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserSettingsPatch" }
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /me/export:
+    post:
+      tags: [Export]
+      operationId: requestDataExport
+      description: Starts an async export. Returns a job; the signed download URL arrives by email and in GET /me/export/{jobId}.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "202":
+          description: Job accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "403": { $ref: "#/components/responses/Problem" }
+
+  /me/export/{jobId}:
+    get:
+      tags: [Export]
+      operationId: getDataExport
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Job status and, when ready, a signed URL valid for 24 hours
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /me/export/{jobId}/download:
+    get:
+      tags: [Export]
+      operationId: downloadDataExport
+      security: []
+      description: Downloads the export bundle. The token from the job's url is the credential. Returns 404 once the bundle expires.
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: token, in: query, required: true, schema: { type: string, minLength: 16, maxLength: 128 } }
+      responses:
+        "200":
+          description: JSON export bundle
+          content:
+            application/json:
+              schema: { type: object }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /me/deletion:
+    post:
+      tags: [Me]
+      operationId: requestAccountDeletion
+      description: Soft-deletes the account now and hard-deletes it after 30 days. Requires a fresh sign-in, meaning the access token was issued within the last 5 minutes; otherwise 403.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "202": { description: Deletion scheduled, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+
+  /places/autocomplete:
+    get:
+      tags: [Places]
+      operationId: autocompletePlaces
+      description: Client debounces at 250 ms. Pass the same sessionToken for one typing session.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 120 } }
+        - { name: sessionToken, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: lat, in: query, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: lng, in: query, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: lang, in: query, schema: { type: string, pattern: "^[a-z]{2}(-[A-Z]{2})?$" } }
+      responses:
+        "200":
+          description: Suggestions
+          headers:
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, fetchedAt, stale]
+                properties:
+                  data: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/PlaceSuggestion" } }
+                  fetchedAt: { type: string, format: date-time }
+                  stale: { type: boolean }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /places/{provider}/{providerPlaceId}:
+    get:
+      tags: [Places]
+      operationId: getPlace
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [google, osm] } }
+        - { name: providerPlaceId, in: path, required: true, schema: { type: string, maxLength: 256 } }
+        - { name: lang, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Place details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaceDetail" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /places/photo:
+    get:
+      tags: [Places]
+      operationId: getPlacePhoto
+      description: Streams a provider photo. The provider key is added server-side.
+      parameters:
+        - { name: provider, in: query, required: true, schema: { type: string, enum: [google, osm] } }
+        - { name: ref, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 256 } }
+      responses:
+        "200":
+          description: Image bytes
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /places/search:
+    get:
+      tags: [Places]
+      operationId: searchPlaces
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: lat, in: query, required: true, schema: { type: number } }
+        - { name: lng, in: query, required: true, schema: { type: number } }
+        - { name: radiusM, in: query, schema: { type: integer, minimum: 100, maximum: 50000, default: 3000 } }
+        - { name: category, in: query, schema: { type: string, enum: [food, sights, outdoors, shopping, nightlife, museums, transit] } }
+        - { name: openNow, in: query, schema: { type: boolean } }
+        - { name: minRating, in: query, schema: { type: number, minimum: 0, maximum: 5 } }
+        - { name: priceLevel, in: query, schema: { type: array, items: { type: integer, minimum: 0, maximum: 4 } } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: Page of places
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, stale]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/PlaceSummary" } }
+                  nextCursor: { type: [string, "null"] }
+                  stale: { type: boolean }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /trips:
+    get:
+      tags: [Trips]
+      operationId: listTrips
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [upcoming, past, all], default: upcoming } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: Trips
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/TripSummary" } }
+                  nextCursor: { type: [string, "null"] }
+    post:
+      tags: [Trips]
+      operationId: createTrip
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TripCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /trips/{tripId}:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    get:
+      tags: [Trips]
+      operationId: getTrip
+      responses:
+        "200":
+          description: Trip with days and items
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+        "404": { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [Trips]
+      operationId: updateTrip
+      description: Trip-level fields only. Requires `If-Match` with the current trip version. Changing the date range rebalances days and moves out-of-range items to the unscheduled list.
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TripPatch" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "412": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [Trips]
+      operationId: deleteTrip
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Soft-deleted }
+        "412": { $ref: "#/components/responses/Problem" }
+
+  /trips/{tripId}/items:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    post:
+      tags: [Items]
+      operationId: createItem
+      description: The client supplies the item id. Repeating the same id returns the existing item (200) rather than creating a duplicate.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ItemCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Item" }
+        "200":
+          description: Already existed with the same id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Item" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /trips/{tripId}/items/{itemId}:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+      - { $ref: "#/components/parameters/ItemId" }
+    patch:
+      tags: [Items]
+      operationId: updateItem
+      description: Requires `baseVersion` in the body. Returns 409 with the server item when the version is stale.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ItemPatch" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Item" }
+        "409":
+          description: Version conflict; body is the current item
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/ConflictProblem" }
+        "410": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [Items]
+      operationId: deleteItem
+      parameters:
+        - { name: baseVersion, in: query, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        "204": { description: Tombstoned }
+        "410": { description: Already deleted, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+
+  /trips/{tripId}/sync:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    post:
+      tags: [Sync]
+      operationId: syncOps
+      description: |
+        Applies up to 50 ops in order. Each op's `opId` is its idempotency key; a replayed opId returns the stored result.
+        Per-op results: `applied`, `conflict` (with server state), `gone`, `rejected` (with problem).
+        The HTTP status is 200 whenever the batch was processed, even if individual ops failed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncBatch" }
+      responses:
+        "200":
+          description: Results per op
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResult" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /trips/{tripId}/changes:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    get:
+      tags: [Sync]
+      operationId: pullChanges
+      parameters:
+        - { name: since, in: query, schema: { type: string, maxLength: 512 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+      responses:
+        "200":
+          description: Rows changed since the cursor, including tombstones
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, days, cursor, hasMore]
+                properties:
+                  days: { type: array, items: { $ref: "#/components/schemas/Day" } }
+                  items: { type: array, items: { $ref: "#/components/schemas/Item" } }
+                  cursor: { type: string }
+                  hasMore: { type: boolean }
+
+  /trips/{tripId}/packing:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    get:
+      tags: [Packing]
+      operationId: listPacking
+      responses:
+        "200":
+          description: Packing list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/PackingItem" } }
+    post:
+      tags: [Packing]
+      operationId: createPackingItem
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, label]
+              additionalProperties: false
+              properties:
+                id: { type: string, format: uuid }
+                label: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/PackingItem" } } } }
+        "200": { description: Already existed, content: { application/json: { schema: { $ref: "#/components/schemas/PackingItem" } } } }
+
+  /trips/{tripId}/share-links:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    post:
+      tags: [Sharing]
+      operationId: createShareLink
+      description: Returns the raw token once. Only its hash is stored.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expiresInDays]
+              additionalProperties: false
+              properties:
+                expiresInDays: { type: integer, minimum: 1, maximum: 90 }
+      responses:
+        "201":
+          description: Link created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareLink" }
+
+  /trips/{tripId}/share-links/{linkId}:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+      - { name: linkId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Sharing]
+      operationId: revokeShareLink
+      responses:
+        "204": { description: Revoked }
+
+  /shared/{token}:
+    get:
+      tags: [Sharing]
+      operationId: getSharedTrip
+      description: Read-only view. Returns 404 for unknown, expired and revoked tokens alike.
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string, minLength: 32, maxLength: 64 } }
+      responses:
+        "200":
+          description: Read-only trip
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /trips/{tripId}/weather:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    get:
+      tags: [Weather]
+      operationId: getTripWeather
+      description: "Forecast for dates within the provider's range; typical-weather climatology beyond it, labelled kind: climate."
+      responses:
+        "200":
+          description: Daily weather for the trip range
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, fetchedAt, stale, attribution]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/DailyWeather" }
+                  fetchedAt: { type: string, format: date-time }
+                  stale: { type: boolean }
+                  attribution: { type: string }
+
+  /money/rates:
+    get:
+      tags: [Money]
+      operationId: getFxRates
+      parameters:
+        - { name: base, in: query, required: true, schema: { type: string, pattern: "^[A-Z]{3}$" } }
+      responses:
+        "200":
+          description: Indicative daily rates
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [base, rates, asOf, fetchedAt, stale, indicative]
+                properties:
+                  base: { type: string, pattern: "^[A-Z]{3}$" }
+                  rates: { type: object, additionalProperties: { type: number, exclusiveMinimum: 0 } }
+                  asOf: { type: string, format: date }
+                  fetchedAt: { type: string, format: date-time }
+                  stale: { type: boolean }
+                  indicative: { type: boolean, const: true }
+
+  /routes:
+    get:
+      tags: [Routes]
+      operationId: getRoute
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, pattern: "^-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?$", description: "lat,lng" } }
+        - { name: to, in: query, required: true, schema: { type: string, pattern: "^-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?$", description: "lat,lng" } }
+        - { name: mode, in: query, required: true, schema: { type: string, enum: [walk, transit, drive] } }
+        - { name: departAt, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Route summary; polyline is an encoded polyline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RouteSummary" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /offers/flights:
+    get:
+      tags: [Offers]
+      operationId: searchFlights
+      description: Returns 503 `provider_not_configured` until a FlightProvider adapter is enabled. The app then uses the deep-link handoff.
+      parameters:
+        - { name: origin, in: query, required: true, schema: { type: string, pattern: "^[A-Z]{3}$" } }
+        - { name: destination, in: query, required: true, schema: { type: string, pattern: "^[A-Z]{3}$" } }
+        - { name: departDate, in: query, required: true, schema: { type: string, format: date } }
+        - { name: returnDate, in: query, schema: { type: string, format: date } }
+        - { name: adults, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 9 } }
+        - { name: cabin, in: query, schema: { type: string, enum: [economy, premium, business, first], default: economy } }
+        - { name: sort, in: query, schema: { type: string, enum: [price, duration, departure], default: price } }
+        - { name: nonstop, in: query, schema: { type: boolean } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
+      responses:
+        "200":
+          description: Offers with price-as-of time
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, priceAsOf, stale]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/FlightOffer" } }
+                  priceAsOf: { type: string, format: date-time }
+                  nextCursor: { type: [string, "null"] }
+                  stale: { type: boolean }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /offers/hotels:
+    get:
+      tags: [Offers]
+      operationId: searchHotels
+      description: Same availability rule as flights.
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number } }
+        - { name: lng, in: query, required: true, schema: { type: number } }
+        - { name: checkIn, in: query, required: true, schema: { type: string, format: date } }
+        - { name: checkOut, in: query, required: true, schema: { type: string, format: date } }
+        - { name: adults, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 9 } }
+        - { name: rooms, in: query, schema: { type: integer, minimum: 1, maximum: 9, default: 1 } }
+        - { name: currency, in: query, schema: { type: string, pattern: "^[A-Z]{3}$" } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 512 } }
+      responses:
+        "200":
+          description: Hotel offers with price-as-of time
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, priceAsOf, stale]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/HotelOffer" } }
+                  priceAsOf: { type: string, format: date-time }
+                  nextCursor: { type: [string, "null"] }
+                  stale: { type: boolean }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /trips/{tripId}/export:
+    parameters:
+      - { $ref: "#/components/parameters/TripId" }
+    get:
+      tags: [Export]
+      operationId: exportTrip
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, ics] } }
+      responses:
+        "200":
+          description: File stream
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            text/calendar: { schema: { type: string } }
+        "422": { $ref: "#/components/responses/Problem" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    TripId:
+      name: tripId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Problem:
+      description: Error (RFC 9457 problem+json)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Session:
+      description: Tokens issued
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Session" }
+
+  schemas:
+    Ok:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, const: ok }
+
+    Problem:
+      type: object
+      required: [type, title, status, requestId]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [path, code]
+            properties:
+              path: { type: string }
+              code: { type: string }
+
+    ConflictProblem:
+      allOf:
+        - { $ref: "#/components/schemas/Problem" }
+        - type: object
+          required: [current]
+          properties:
+            current: { $ref: "#/components/schemas/Item" }
+
+    Job:
+      type: object
+      required: [id, kind, status]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [export, account_deletion] }
+        status: { type: string, enum: [queued, running, ready, failed, scheduled] }
+        url: { type: [string, "null"], format: uri, description: "Signed download URL, present only when ready" }
+        expiresAt: { type: [string, "null"], format: date-time }
+        scheduledFor: { type: [string, "null"], format: date-time }
+
+    Session:
+      type: object
+      required: [accessToken, accessTokenExpiresAt, refreshToken, user]
+      properties:
+        accessToken: { type: string }
+        accessTokenExpiresAt: { type: string, format: date-time }
+        refreshToken: { type: string }
+        user: { $ref: "#/components/schemas/User" }
+
+    User:
+      type: object
+      required: [id, displayName, locale, units, currency]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: [string, "null"], format: email }
+        displayName: { type: string, maxLength: 120 }
+        locale: { type: string }
+        units: { type: string, enum: [metric, imperial] }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        notificationsOptIn: { type: boolean }
+
+    UserSettingsPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 120 }
+        locale: { type: string, pattern: "^[a-z]{2}(-[A-Z]{2})?$" }
+        units: { type: string, enum: [metric, imperial] }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        notificationsOptIn: { type: boolean }
+
+    LatLng:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+
+    ImageRef:
+      type: object
+      required: [url, width, height, attribution]
+      properties:
+        url: { type: string, description: "Path relative to the API base (photos are served by the API, never directly by the provider)" }
+        width: { type: integer, minimum: 1 }
+        height: { type: integer, minimum: 1 }
+        blurhash: { type: [string, "null"] }
+        attribution: { type: string }
+
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: integer, description: Minor units }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+
+    PlaceSuggestion:
+      type: object
+      required: [provider, providerPlaceId, primaryText, secondaryText]
+      properties:
+        provider: { type: string, enum: [google, osm] }
+        providerPlaceId: { type: string, maxLength: 256 }
+        primaryText: { type: string, maxLength: 200 }
+        secondaryText: { type: string, maxLength: 300 }
+
+    PlaceSummary:
+      type: object
+      required: [provider, providerPlaceId, name, location, categories]
+      properties:
+        provider: { type: string, enum: [google, osm] }
+        providerPlaceId: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 200 }
+        location: { $ref: "#/components/schemas/LatLng" }
+        categories: { type: array, maxItems: 8, items: { type: string, maxLength: 40 } }
+        rating: { type: [number, "null"], minimum: 0, maximum: 5 }
+        ratingCount: { type: [integer, "null"], minimum: 0 }
+        priceLevel: { type: [integer, "null"], minimum: 0, maximum: 4 }
+        openNow: { type: [boolean, "null"] }
+        photo: { oneOf: [{ $ref: "#/components/schemas/ImageRef" }, { type: "null" }] }
+
+    PlaceDetail:
+      allOf:
+        - { $ref: "#/components/schemas/PlaceSummary" }
+        - type: object
+          required: [address, fetchedAt, stale]
+          properties:
+            address: { type: string, maxLength: 500 }
+            phone: { type: [string, "null"], maxLength: 40 }
+            website: { type: [string, "null"], format: uri }
+            openingHours: { type: array, maxItems: 7, items: { type: string, maxLength: 120 } }
+            photos: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/ImageRef" } }
+            fetchedAt: { type: string, format: date-time }
+            stale: { type: boolean }
+            attribution: { type: string }
+
+    Trip:
+      type: object
+      required: [id, title, destination, startDate, endDate, travelers, version, days, items]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        destination: { $ref: "#/components/schemas/PlaceSummary" }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        travelers: { $ref: "#/components/schemas/Travelers" }
+        budget: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        preferences: { $ref: "#/components/schemas/Preferences" }
+        coverImage: { oneOf: [{ $ref: "#/components/schemas/ImageRef" }, { type: "null" }] }
+        version: { type: integer, minimum: 0 }
+        days: { type: array, items: { $ref: "#/components/schemas/Day" } }
+        items: { type: array, items: { $ref: "#/components/schemas/Item" } }
+        updatedAt: { type: string, format: date-time }
+
+    TripSummary:
+      type: object
+      required: [id, title, startDate, endDate, version]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        destination: { $ref: "#/components/schemas/PlaceSummary" }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        coverImage: { oneOf: [{ $ref: "#/components/schemas/ImageRef" }, { type: "null" }] }
+        version: { type: integer }
+
+    Travelers:
+      type: object
+      required: [adults, children]
+      properties:
+        adults: { type: integer, minimum: 1, maximum: 9 }
+        children: { type: integer, minimum: 0, maximum: 9 }
+
+    Preferences:
+      type: object
+      additionalProperties: false
+      properties:
+        pace: { type: string, enum: [relaxed, balanced, packed] }
+        interests: { type: array, maxItems: 10, items: { type: string, enum: [food, sights, outdoors, shopping, nightlife, museums, culture, beaches] } }
+        dietary: { type: array, maxItems: 5, items: { type: string, maxLength: 40 } }
+        accessibility: { type: array, maxItems: 5, items: { type: string, enum: [step_free, quiet, seating] } }
+
+    TripCreate:
+      type: object
+      required: [title, destination, startDate, endDate, travelers]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: Optional client-generated id for offline create }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        destination:
+          type: object
+          required: [provider, providerPlaceId]
+          properties:
+            provider: { type: string, enum: [google, osm] }
+            providerPlaceId: { type: string, maxLength: 256 }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        travelers: { $ref: "#/components/schemas/Travelers" }
+        budget: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        preferences: { $ref: "#/components/schemas/Preferences" }
+
+    TripPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        travelers: { $ref: "#/components/schemas/Travelers" }
+        budget: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        preferences: { $ref: "#/components/schemas/Preferences" }
+
+    Day:
+      type: object
+      required: [id, date, version]
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        note: { type: [string, "null"], maxLength: 2000 }
+        version: { type: integer, minimum: 0 }
+
+    ItemBase:
+      type: object
+      properties:
+        dayId: { type: [string, "null"], format: uuid }
+        position: { type: string, minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z]+$" }
+        startTime: { type: [string, "null"], pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }
+        endTime: { type: [string, "null"], pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }
+        durationMinutes: { type: [integer, "null"], minimum: 0, maximum: 2880 }
+        cost: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+
+    PlaceData:
+      type: object
+      required: [provider, providerPlaceId, name, location]
+      additionalProperties: false
+      properties:
+        provider: { type: string, enum: [google, osm] }
+        providerPlaceId: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 200 }
+        location: { $ref: "#/components/schemas/LatLng" }
+        address: { type: string, maxLength: 500 }
+        categories: { type: array, maxItems: 8, items: { type: string, maxLength: 40 } }
+
+    FlightData:
+      type: object
+      required: [carrier, flightNumber, departure, arrival]
+      additionalProperties: false
+      properties:
+        carrier: { type: string, pattern: "^[A-Z0-9]{2}$" }
+        flightNumber: { type: string, maxLength: 10 }
+        departure: { type: object, required: [airport, at], properties: { airport: { type: string, pattern: "^[A-Z]{3}$" }, at: { type: string, format: date-time } } }
+        arrival: { type: object, required: [airport, at], properties: { airport: { type: string, pattern: "^[A-Z]{3}$" }, at: { type: string, format: date-time } } }
+        bookingUrl: { type: [string, "null"], format: uri }
+
+    HotelData:
+      type: object
+      required: [name, checkIn, checkOut]
+      additionalProperties: false
+      properties:
+        provider: { type: string, maxLength: 40 }
+        providerHotelId: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 200 }
+        checkIn: { type: string, format: date }
+        checkOut: { type: string, format: date }
+        address: { type: string, maxLength: 500 }
+        bookingUrl: { type: [string, "null"], format: uri }
+
+    NoteData:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: { type: string, minLength: 1, maxLength: 2000 }
+
+    Item:
+      type: object
+      required: [id, tripId, type, position, data, version]
+      properties:
+        id: { type: string, format: uuid }
+        tripId: { type: string, format: uuid }
+        type: { type: string, enum: [place, flight, hotel, note] }
+        dayId: { type: [string, "null"], format: uuid }
+        position: { type: string }
+        startTime: { type: [string, "null"] }
+        endTime: { type: [string, "null"] }
+        durationMinutes: { type: [integer, "null"] }
+        cost: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        travelToNext: { oneOf: [{ $ref: "#/components/schemas/RouteSummary" }, { type: "null" }] }
+        data:
+          oneOf:
+            - $ref: "#/components/schemas/PlaceData"
+            - $ref: "#/components/schemas/FlightData"
+            - $ref: "#/components/schemas/HotelData"
+            - $ref: "#/components/schemas/NoteData"
+        version: { type: integer, minimum: 0 }
+        deleted: { type: boolean, default: false }
+        updatedAt: { type: string, format: date-time }
+
+    ItemCreate:
+      type: object
+      required: [id, type, data]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [place, flight, hotel, note] }
+        dayId: { type: [string, "null"], format: uuid }
+        position: { type: string, minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z]+$" }
+        startTime: { type: [string, "null"], pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }
+        endTime: { type: [string, "null"], pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }
+        durationMinutes: { type: [integer, "null"], minimum: 0, maximum: 2880 }
+        cost: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        data:
+          oneOf:
+            - $ref: "#/components/schemas/PlaceData"
+            - $ref: "#/components/schemas/FlightData"
+            - $ref: "#/components/schemas/HotelData"
+            - $ref: "#/components/schemas/NoteData"
+
+    ItemPatch:
+      type: object
+      required: [baseVersion]
+      additionalProperties: false
+      properties:
+        baseVersion: { type: integer, minimum: 0 }
+        dayId: { type: [string, "null"], format: uuid }
+        position: { type: string, minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z]+$" }
+        startTime: { type: [string, "null"] }
+        endTime: { type: [string, "null"] }
+        durationMinutes: { type: [integer, "null"] }
+        cost: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        data: { type: object, description: Partial update validated per type on the server }
+
+    SyncOp:
+      type: object
+      required: [opId, kind, entity, id, baseVersion]
+      additionalProperties: false
+      properties:
+        opId: { type: string, format: uuid }
+        kind: { type: string, enum: [create, update, move, delete] }
+        entity: { type: string, enum: [item, packing] }
+        id: { type: string, format: uuid }
+        baseVersion: { type: integer, minimum: 0 }
+        payload: { type: object, description: "Shape depends on kind: create = ItemCreate, update = ItemPatch fields, move = {dayId, position}, delete = {}" }
+
+    SyncBatch:
+      type: object
+      required: [ops]
+      additionalProperties: false
+      properties:
+        ops: { type: array, minItems: 1, maxItems: 50, items: { $ref: "#/components/schemas/SyncOp" } }
+
+    SyncResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [opId, status]
+            properties:
+              opId: { type: string, format: uuid }
+              status: { type: string, enum: [applied, conflict, gone, rejected] }
+              item: { $ref: "#/components/schemas/Item" }
+              problem: { $ref: "#/components/schemas/Problem" }
+
+    PackingItem:
+      type: object
+      required: [id, label, checked, position, version]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string, maxLength: 120 }
+        checked: { type: boolean }
+        position: { type: string }
+        version: { type: integer, minimum: 0 }
+
+    ShareLink:
+      type: object
+      required: [id, url, expiresAt, token]
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string, format: uri }
+        token: { type: string, description: Shown once }
+        expiresAt: { type: string, format: date-time }
+
+    DailyWeather:
+      type: object
+      required: [date, kind, tempMinC, tempMaxC, precipProbabilityPct, weatherCode]
+      properties:
+        date: { type: string, format: date }
+        kind: { type: string, enum: [forecast, climate] }
+        tempMinC: { type: number }
+        tempMaxC: { type: number }
+        precipProbabilityPct: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        weatherCode: { type: integer, description: WMO weather code }
+
+    RouteSummary:
+      type: object
+      required: [mode, durationSeconds, distanceMeters, polyline, fetchedAt]
+      properties:
+        mode: { type: string, enum: [walk, transit, drive] }
+        durationSeconds: { type: integer, minimum: 0 }
+        distanceMeters: { type: integer, minimum: 0 }
+        polyline: { type: string, maxLength: 100000 }
+        steps:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [instruction, mode]
+            properties:
+              instruction: { type: string, maxLength: 300 }
+              mode: { type: string, enum: [walk, transit, drive] }
+              durationSeconds: { type: integer, minimum: 0 }
+              line: { type: [string, "null"], maxLength: 60 }
+        fetchedAt: { type: string, format: date-time }
+
+    FlightOffer:
+      type: object
+      required: [id, price, outbound, bookingUrl, provider]
+      properties:
+        id: { type: string, maxLength: 128 }
+        provider: { type: string, maxLength: 40 }
+        price: { $ref: "#/components/schemas/Money" }
+        stops: { type: integer, minimum: 0 }
+        durationMinutes: { type: integer, minimum: 0 }
+        outbound: { $ref: "#/components/schemas/FlightData" }
+        bookingUrl: { type: string, format: uri }
+
+    HotelOffer:
+      type: object
+      required: [id, name, total, bookingUrl, provider, location]
+      properties:
+        id: { type: string, maxLength: 128 }
+        provider: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 200 }
+        location: { $ref: "#/components/schemas/LatLng" }
+        rating: { type: [number, "null"], minimum: 0, maximum: 10 }
+        total: { $ref: "#/components/schemas/Money" }
+        freeCancellation: { type: [boolean, "null"] }
+        bookingUrl: { type: string, format: uri }
+        photo: { oneOf: [{ $ref: "#/components/schemas/ImageRef" }, { type: "null" }] }

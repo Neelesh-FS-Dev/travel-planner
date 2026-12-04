@@ -1,0 +1,10 @@
+appId: com.example.travelplanner
+env:
+  MAGIC_TOKEN: ${MAGIC_TOKEN}
+---
+- openLink: travelplanner://auth/magic?token=${MAGIC_TOKEN}
+- tapOn: "Trip to Paris"
+- tapOn: "Share and export"
+- tapOn: "Calendar file (.ics)"
+- waitForAnimationToEnd
+- assertVisible: "Share"

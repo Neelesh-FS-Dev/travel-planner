@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (typecheck, tests, image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: travel_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/travel_test
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/travel_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build:contract
+      - run: npm run lint
+      - run: npm run typecheck -w @travel/api
+      - name: Apply migrations
+        run: npm run db:migrate -w @travel/api
+      - name: Tests (unit, integration, OpenAPI contract)
+        run: npm run test -w @travel/api
+      - name: Build image
+        run: docker build -f apps/api/Dockerfile -t travel-api:${{ github.sha }} .
+
+  mobile:
+    name: Mobile (typecheck, tests, bundle size)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build:contract
+      - run: npm run lint
+      - run: npm run typecheck -w @travel/mobile
+      - run: npm run test -w @travel/mobile
+      - name: Bundle size budget
+        run: npm run bundle-size -w @travel/mobile
