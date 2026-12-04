@@ -6,3 +6,7 @@ coverage/
 .env
 .env.*
 !.env.example
+
+# Local runtime files (Redis dump, macOS metadata)
+dump.rdb
+**/.DS_Store
